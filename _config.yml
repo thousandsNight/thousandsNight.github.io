@@ -1,7 +1,7 @@
 ### your site title here
 
 title: thousandsNight
-baseurl: /thousandsNight.github.io # name of the repository
+baseurl: ""
 email: liukang@ccnc.cc
 
 
@@ -38,4 +38,4 @@ exclude:
 - README.md
 
 
-gems: [jekyll-seo-tag, jekyll-paginate]
+plugins: [jekyll-seo-tag, jekyll-paginate]
