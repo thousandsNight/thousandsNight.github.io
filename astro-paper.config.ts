@@ -4,7 +4,7 @@ export default defineAstroPaperConfig({
   site: {
     url: "https://blog.zexiu.site/",
     title: "thousandsNight",
-    description: "thousandsNight 的个人技术博客，记录开发笔记、Flutter、iOS 与工程实践。",
+    description: "thousandsNight 的个人技术博客，记录日常开发中的实践总结、踩坑笔记与随笔。",
     author: "thousandsNight",
     profile: "https://github.com/thousandsNight",
     ogImage: "default-og.jpg",

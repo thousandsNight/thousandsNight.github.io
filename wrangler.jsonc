@@ -1,8 +1,17 @@
 {
   "name": "thousandsnight-github-io",
+  "main": "./worker/index.ts",
   "compatibility_date": "2026-12-24",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
     "not_found_handling": "404-page"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "blog-comments",
+      "database_id": "64c9dce4-3185-40a6-8311-c557ebeb2d09"
+    }
+  ]
 }

@@ -1,0 +1,485 @@
+---
+type Props = {
+  slug: string;
+};
+
+const { slug } = Astro.props;
+const normalizedSlug = slug.replace(/\/+$/, "") || "/";
+---
+
+<section
+  id="blog-comments"
+  data-slug={normalizedSlug}
+  class="border-border mt-10 border-t pt-8"
+  aria-label="文章评论"
+>
+  <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-baseline gap-3">
+      <h2 class="text-xl font-semibold tracking-wide">
+        评论 <span data-comment-count class="text-muted-foreground text-sm font-normal"></span>
+      </h2>
+      <span data-view-count class="text-muted-foreground text-xs"></span>
+    </div>
+    <button
+      type="button"
+      data-admin-toggle
+      class="text-muted-foreground hover:text-accent text-xs underline decoration-dashed underline-offset-4"
+    >
+      管理
+    </button>
+  </div>
+
+  <!-- Comment Form -->
+  <form data-comment-form class="border-border bg-muted/20 mb-8 rounded-lg border p-4 sm:p-5">
+    <div
+      data-reply-banner
+      class="border-accent/40 bg-accent/10 mb-3 hidden items-center justify-between rounded px-3 py-1.5 text-sm"
+    >
+      <span>
+        正在回复 <strong data-reply-target class="text-accent"></strong>
+      </span>
+      <button
+        type="button"
+        data-reply-cancel
+        class="text-muted-foreground hover:text-accent text-xs underline"
+      >
+        取消回复
+      </button>
+    </div>
+
+    <div class="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <input
+        type="text"
+        name="author"
+        required
+        maxlength="32"
+        placeholder="昵称 *"
+        autocomplete="nickname"
+        class="border-border bg-background text-foreground placeholder:text-muted-foreground focus:border-accent rounded border px-3 py-2 text-sm focus:outline-none"
+      />
+      <input
+        type="email"
+        name="email"
+        maxlength="120"
+        placeholder="邮箱（选填，不公开）"
+        autocomplete="email"
+        class="border-border bg-background text-foreground placeholder:text-muted-foreground focus:border-accent rounded border px-3 py-2 text-sm focus:outline-none"
+      />
+      <input
+        type="url"
+        name="website"
+        maxlength="200"
+        placeholder="主页（选填，https://...）"
+        autocomplete="url"
+        class="border-border bg-background text-foreground placeholder:text-muted-foreground focus:border-accent rounded border px-3 py-2 text-sm focus:outline-none"
+      />
+    </div>
+
+    <!-- Honeypot field against automated spam bots -->
+    <div class="sr-only" aria-hidden="true">
+      <label>
+        Leave this field empty
+        <input type="text" name="hp" tabindex="-1" autocomplete="off" />
+      </label>
+    </div>
+
+    <textarea
+      name="content"
+      required
+      rows="4"
+      maxlength="2000"
+      placeholder="写下你的想法或建议..."
+      class="border-border bg-background text-foreground placeholder:text-muted-foreground focus:border-accent mb-3 w-full resize-y rounded border px-3 py-2 text-sm leading-relaxed focus:outline-none"
+    ></textarea>
+
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p data-form-status class="text-muted-foreground text-xs" role="status"></p>
+      <button
+        type="submit"
+        data-submit-btn
+        class="bg-accent text-accent-foreground rounded px-4 py-1.5 text-sm font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        发表评论
+      </button>
+    </div>
+  </form>
+
+  <!-- Comments List -->
+  <div data-comment-list class="space-y-4">
+    <p class="text-muted-foreground text-sm">正在加载评论...</p>
+  </div>
+</section>
+
+<script>
+  interface CommentItem {
+    id: number;
+    slug: string;
+    parent_id: number | null;
+    author: string;
+    email_hash: string;
+    website: string;
+    content: string;
+    is_admin: number;
+    created_at: string;
+  }
+
+  const STORAGE_PROFILE_KEY = "blog_comment_profile_v1";
+  const STORAGE_ADMIN_KEY = "blog_comment_admin_token";
+
+  function formatTime(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function avatarBg(seed: string): string {
+    const palette = [
+      "#006cac",
+      "#0d9488",
+      "#2563eb",
+      "#7c3aed",
+      "#db2777",
+      "#ea580c",
+      "#16a34a",
+      "#4f46e5",
+    ];
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) {
+      hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+    }
+    return palette[hash % palette.length];
+  }
+
+  function initComments() {
+    const root = document.getElementById("blog-comments");
+    if (!root || root.dataset.initialized === "1") return;
+    root.dataset.initialized = "1";
+
+    const slug = root.dataset.slug || "/";
+    const listEl = root.querySelector("[data-comment-list]") as HTMLElement;
+    const countEl = root.querySelector("[data-comment-count]") as HTMLElement;
+    const viewEl = root.querySelector("[data-view-count]") as HTMLElement;
+    const formEl = root.querySelector("[data-comment-form]") as HTMLFormElement;
+    const statusEl = root.querySelector("[data-form-status]") as HTMLElement;
+    const submitBtn = root.querySelector("[data-submit-btn]") as HTMLButtonElement;
+    const replyBanner = root.querySelector("[data-reply-banner]") as HTMLElement;
+    const replyTarget = root.querySelector("[data-reply-target]") as HTMLElement;
+    const replyCancel = root.querySelector("[data-reply-cancel]") as HTMLButtonElement;
+    const adminToggle = root.querySelector("[data-admin-toggle]") as HTMLButtonElement;
+
+    const authorInput = formEl.elements.namedItem("author") as HTMLInputElement;
+    const emailInput = formEl.elements.namedItem("email") as HTMLInputElement;
+    const websiteInput = formEl.elements.namedItem("website") as HTMLInputElement;
+    const contentInput = formEl.elements.namedItem("content") as HTMLTextAreaElement;
+    const hpInput = formEl.elements.namedItem("hp") as HTMLInputElement;
+
+    let replyToId: number | null = null;
+    let cachedComments: CommentItem[] = [];
+
+    const getAdminToken = () => sessionStorage.getItem(STORAGE_ADMIN_KEY) || "";
+    const updateAdminToggleLabel = () => {
+      adminToggle.textContent = getAdminToken() ? "退出管理" : "管理";
+    };
+    updateAdminToggleLabel();
+
+    // Restore saved commenter profile
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_PROFILE_KEY) || "{}");
+      if (typeof saved.author === "string") authorInput.value = saved.author;
+      if (typeof saved.email === "string") emailInput.value = saved.email;
+      if (typeof saved.website === "string") websiteInput.value = saved.website;
+    } catch {
+      // Ignore invalid localStorage data
+    }
+
+    function setReplyTarget(id: number | null, authorName = "") {
+      replyToId = id;
+      if (id !== null) {
+        replyTarget.textContent = `@${authorName}`;
+        replyBanner.classList.remove("hidden");
+        replyBanner.classList.add("flex");
+        contentInput.focus();
+      } else {
+        replyBanner.classList.add("hidden");
+        replyBanner.classList.remove("flex");
+      }
+    }
+
+    replyCancel.addEventListener("click", () => setReplyTarget(null));
+
+    adminToggle.addEventListener("click", async () => {
+      if (getAdminToken()) {
+        sessionStorage.removeItem(STORAGE_ADMIN_KEY);
+        updateAdminToggleLabel();
+        renderComments(cachedComments);
+        return;
+      }
+      const token = window.prompt("请输入管理员口令（ADMIN_TOKEN）：");
+      if (!token) return;
+      try {
+        const res = await fetch("/api/admin/verify", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token.trim()}` },
+        });
+        if (res.ok) {
+          sessionStorage.setItem(STORAGE_ADMIN_KEY, token.trim());
+          updateAdminToggleLabel();
+          renderComments(cachedComments);
+        } else {
+          window.alert("口令验证失败（请确认 Cloudflare Worker 已配置 ADMIN_TOKEN 环境变量）");
+        }
+      } catch {
+        window.alert("无法连接管理验证接口");
+      }
+    });
+
+    function buildCommentCard(item: CommentItem, isReply: boolean): HTMLElement {
+      const card = document.createElement("article");
+      card.className = isReply
+        ? "border-border/80 bg-muted/15 rounded-lg border p-3.5"
+        : "border-border rounded-lg border p-4";
+
+      const header = document.createElement("div");
+      header.className = "mb-2 flex flex-wrap items-center justify-between gap-2";
+
+      const left = document.createElement("div");
+      left.className = "flex items-center gap-2.5";
+
+      const avatar = document.createElement("span");
+      avatar.className =
+        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white";
+      avatar.style.backgroundColor = avatarBg(item.email_hash || item.author);
+      avatar.textContent = item.author.slice(0, 1).toUpperCase();
+      left.appendChild(avatar);
+
+      if (item.website) {
+        const link = document.createElement("a");
+        link.href = item.website;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer nofollow";
+        link.className = "text-sm font-semibold hover:text-accent hover:underline";
+        link.textContent = item.author;
+        left.appendChild(link);
+      } else {
+        const name = document.createElement("span");
+        name.className = "text-sm font-semibold";
+        name.textContent = item.author;
+        left.appendChild(name);
+      }
+
+      if (item.is_admin === 1) {
+        const badge = document.createElement("span");
+        badge.className =
+          "bg-accent/15 text-accent rounded px-1.5 py-0.5 text-[11px] font-medium";
+        badge.textContent = "博主";
+        left.appendChild(badge);
+      }
+
+      const time = document.createElement("time");
+      time.dateTime = item.created_at;
+      time.className = "text-muted-foreground text-xs";
+      time.textContent = formatTime(item.created_at);
+      left.appendChild(time);
+
+      const actions = document.createElement("div");
+      actions.className = "flex items-center gap-3 text-xs";
+
+      const replyBtn = document.createElement("button");
+      replyBtn.type = "button";
+      replyBtn.className = "text-muted-foreground hover:text-accent";
+      replyBtn.textContent = "回复";
+      replyBtn.addEventListener("click", () => setReplyTarget(item.id, item.author));
+      actions.appendChild(replyBtn);
+
+      if (getAdminToken()) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "text-red-500 hover:underline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", async () => {
+          if (!window.confirm(`确定删除 ${item.author} 的这条评论吗？`)) return;
+          const res = await fetch(`/api/comments/${item.id}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${getAdminToken()}` },
+          });
+          if (res.ok) {
+            await loadComments();
+          } else {
+            window.alert("删除失败，请检查管理员口令。");
+          }
+        });
+        actions.appendChild(delBtn);
+      }
+
+      header.appendChild(left);
+      header.appendChild(actions);
+
+      const body = document.createElement("p");
+      body.className = "text-foreground/90 whitespace-pre-wrap break-words text-sm leading-relaxed";
+      body.textContent = item.content;
+
+      card.appendChild(header);
+      card.appendChild(body);
+      return card;
+    }
+
+    function renderComments(comments: CommentItem[]) {
+      cachedComments = comments;
+      countEl.textContent = comments.length > 0 ? `(${comments.length})` : "";
+      listEl.innerHTML = "";
+
+      if (comments.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "text-muted-foreground text-sm";
+        empty.textContent = "还没有评论，来抢个沙发吧。";
+        listEl.appendChild(empty);
+        return;
+      }
+
+      const topLevel = comments.filter(c => c.parent_id === null);
+      const repliesByParent = new Map<number, CommentItem[]>();
+      for (const c of comments) {
+        if (c.parent_id !== null) {
+          const arr = repliesByParent.get(c.parent_id) ?? [];
+          arr.push(c);
+          repliesByParent.set(c.parent_id, arr);
+        }
+      }
+
+      for (const parent of topLevel) {
+        const thread = document.createElement("div");
+        thread.className = "space-y-2.5";
+        thread.appendChild(buildCommentCard(parent, false));
+
+        const replies = repliesByParent.get(parent.id) ?? [];
+        if (replies.length > 0) {
+          const repliesWrap = document.createElement("div");
+          repliesWrap.className = "border-border/70 ms-4 space-y-2 border-s-2 ps-4 sm:ms-6";
+          for (const reply of replies) {
+            repliesWrap.appendChild(buildCommentCard(reply, true));
+          }
+          thread.appendChild(repliesWrap);
+        }
+
+        listEl.appendChild(thread);
+      }
+    }
+
+    async function loadComments() {
+      try {
+        const res = await fetch(`/api/comments?slug=${encodeURIComponent(slug)}`);
+        if (!res.ok) {
+          let message = "评论服务暂未启用（绑定 Cloudflare D1 后自动生效）";
+          try {
+            const err = (await res.json()) as { error?: string };
+            if (err.error) message = err.error;
+          } catch {
+            // Local dev server returns HTML 404 for /api/*
+          }
+          listEl.innerHTML = "";
+          const note = document.createElement("p");
+          note.className = "text-muted-foreground text-sm";
+          note.textContent = message;
+          listEl.appendChild(note);
+          return;
+        }
+        const data = (await res.json()) as { comments: CommentItem[]; views: number };
+        renderComments(data.comments ?? []);
+        if (typeof data.views === "number" && data.views > 0) {
+          viewEl.textContent = `阅读 ${data.views} 次`;
+        }
+      } catch {
+        listEl.innerHTML = "";
+        const note = document.createElement("p");
+        note.className = "text-muted-foreground text-sm";
+        note.textContent = "评论加载失败，请稍后刷新重试。";
+        listEl.appendChild(note);
+      }
+    }
+
+    async function recordView() {
+      const key = `viewed:${slug}`;
+      if (sessionStorage.getItem(key)) return;
+      try {
+        const res = await fetch("/api/views", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug }),
+        });
+        if (res.ok) {
+          sessionStorage.setItem(key, "1");
+          const data = (await res.json()) as { views?: number };
+          if (typeof data.views === "number" && data.views > 0) {
+            viewEl.textContent = `阅读 ${data.views} 次`;
+          }
+        }
+      } catch {
+        // Silently ignore in local dev
+      }
+    }
+
+    formEl.addEventListener("submit", async e => {
+      e.preventDefault();
+      statusEl.textContent = "";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "提交中...";
+
+      const payload = {
+        slug,
+        author: authorInput.value.trim(),
+        email: emailInput.value.trim(),
+        website: websiteInput.value.trim(),
+        content: contentInput.value.trim(),
+        parent_id: replyToId,
+        hp: hpInput.value,
+      };
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const adminToken = getAdminToken();
+      if (adminToken) {
+        headers["Authorization"] = `Bearer ${adminToken}`;
+      }
+
+      try {
+        const res = await fetch("/api/comments", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+
+        if (!res.ok) {
+          statusEl.textContent = data.error || "发表失败，请确认 D1 数据库已绑定。";
+          return;
+        }
+
+        localStorage.setItem(
+          STORAGE_PROFILE_KEY,
+          JSON.stringify({
+            author: payload.author,
+            email: payload.email,
+            website: payload.website,
+          })
+        );
+
+        contentInput.value = "";
+        setReplyTarget(null);
+        statusEl.textContent = "评论发表成功！";
+        await loadComments();
+      } catch {
+        statusEl.textContent = "网络异常，请稍后再试。";
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "发表评论";
+      }
+    });
+
+    loadComments();
+    recordView();
+  }
+
+  document.addEventListener("astro:page-load", initComments);
+</script>
