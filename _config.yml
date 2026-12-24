@@ -2,14 +2,11 @@
 
 title: thousandsNight
 baseurl: ""
-email: liukang@ccnc.cc
-
-
+email: cto.kang@qq.com
 
 highlighter: rouge
 markdown: kramdown
 ### exclude the instructions / write-up in the README.md
-
 
 # Tracker
 analytics: UA-83979019-1
@@ -21,7 +18,35 @@ intensedebate_comments: true
 #optimization
 #compress.html
 compress_html:
-  clippings: [html,div, p, ul, td, h1, h2, h3, h4,link, meta, footer, nav, img, header, hr, br, head, style, li, ul, ol, time, main, script, title]
+  clippings:
+    [
+      html,
+      div,
+      p,
+      ul,
+      td,
+      h1,
+      h2,
+      h3,
+      h4,
+      link,
+      meta,
+      footer,
+      nav,
+      img,
+      header,
+      hr,
+      br,
+      head,
+      style,
+      li,
+      ul,
+      ol,
+      time,
+      main,
+      script,
+      title,
+    ]
   comments: ["<!-- ", " -->"]
   endings: [all]
   ignore:
@@ -30,12 +55,10 @@ compress_html:
   profile: false
   startings: []
 
-
 sass:
- style: compressed
+  style: compressed
 
 exclude:
-- README.md
-
+  - README.md
 
 plugins: [jekyll-seo-tag, jekyll-paginate]
